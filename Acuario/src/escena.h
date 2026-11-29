@@ -4,7 +4,12 @@
 //  sirve en la placa y en el ordenador (para generar la vista previa).
 // ---------------------------------------------------------------------------
 #include <stdint.h>
-#include "u8g2.h"
+// En PlatformIO la cabecera C está en U8g2/src/clib/; en el ordenador, junto al resto.
+#if __has_include("clib/u8g2.h")
+  #include "clib/u8g2.h"
+#else
+  #include "u8g2.h"
+#endif
 
 // Prepara la escena. Con la misma semilla sale siempre la misma secuencia.
 void escena_init(uint32_t semilla);

@@ -51,7 +51,7 @@
 // SNR >= límite + 5 dB. Más SF = más alcance, pero más latencia y espera.
 //   Mensaje cifrado: SF7 ~ 70 ms · SF9 ~ 250 ms · SF12 ~ 1.8 s
 #ifndef LINK_SF
-#define LINK_SF     12
+#define LINK_SF     7
 #endif
 #define LINK_BW     125.0
 #define LINK_CR     5
