@@ -28,9 +28,13 @@ static uint16_t motionEvents = 0;
 static bool     doorOpen = false;
 static uint32_t doorChangeMs = 0;
 static float    ackRssi = 0;
+static float    batMv = NAN;             // tensión de batería suavizada
+static bool     extPower = true;
+
+static bool hasBattery() { return BAT_PIN >= 0 && !isnan(batMv) && batMv > 2800 && batMv < 4500; }
 
 // Estado confirmado por casa y envío pendiente
-static bool     ackedMotion = false, ackedDoor = false;
+static bool     ackedMotion = false, ackedDoor = false, ackedExt = true;
 static float    ackedTemp = NAN;
 static bool     pending = true;          // enviar al arrancar
 static uint8_t  txSeq = 0, attempts = 0;
@@ -50,7 +54,26 @@ static void readEnv() {
 #endif
 }
 
+// Batería: media de 16 lecturas calibradas (eFuse) y suavizado exponencial
+static void readBattery() {
+  if (BAT_PIN >= 0) {
+    uint32_t mv = 0;
+    for (int i = 0; i < 16; i++) mv += analogReadMilliVolts(BAT_PIN);
+    float v = mv / 16.0f * BAT_DIVIDER;
+    batMv = isnan(batMv) ? v : batMv * 0.7f + v * 0.3f;
+  }
+  if (POWER_SENSE_PIN >= 0) {
+    extPower = digitalRead(POWER_SENSE_PIN) == HIGH;
+  } else if (hasBattery()) {
+    // Con histéresis para que no oscile alrededor del umbral
+    if (extPower && batMv < EXT_POWER_MV - 50) extPower = false;
+    else if (!extPower && batMv >= EXT_POWER_MV) extPower = true;
+  }
+}
+
 static void readInputs() {
+  // Alimentación externa con divisor: comprobarla a menudo (aviso rápido de corte)
+  if (POWER_SENSE_PIN >= 0) extPower = digitalRead(POWER_SENSE_PIN) == HIGH;
   if (PIR_PIN >= 0) {
     bool m = digitalRead(PIR_PIN) == PIR_ACTIVE;
     if (m && !motionNow) { motionEvents++; motionLatched = true; }
@@ -70,6 +93,7 @@ static bool reportedMotion() { return motionNow || motionLatched; }
 // ¿Hay algo nuevo que contar a casa?
 static void checkChanges() {
   if (reportedMotion() != ackedMotion || doorOpen != ackedDoor) pending = true;
+  if ((hasBattery() || POWER_SENSE_PIN >= 0) && extPower != ackedExt) pending = true;
   if (hasEnv && !isnan(temp) && (isnan(ackedTemp) || fabsf(temp - ackedTemp) >= TEMP_DELTA))
     pending = true;
   if (!lastSentOk || millis() - lastSentOk > HEARTBEAT_S * 1000UL) pending = true;
@@ -80,12 +104,15 @@ static void buildPacket() {
   if (PIR_PIN >= 0)  f |= SF_HAS_PIR  | (reportedMotion() ? SF_MOTION : 0);
   if (DOOR_PIN >= 0) f |= SF_HAS_DOOR | (doorOpen ? SF_DOOR_OPEN : 0);
   if (hasEnv && !isnan(temp)) f |= SF_HAS_ENV;
+  if (hasBattery()) f |= SF_HAS_BAT;
+  if (hasBattery() || POWER_SENSE_PIN >= 0) f |= SF_HAS_PWR | (extPower ? SF_EXT_POWER : 0);
   outData = SensorData{f,
                        (int16_t)(isnan(temp) ? 0 : lroundf(temp * 100)),
                        (uint16_t)(isnan(hum) ? 0 : lroundf(hum * 10)),
                        (uint16_t)(isnan(press) ? 0 : lroundf(press * 10)),
                        motionEvents, (int16_t)(ackRssi * 10),
-                       (uint16_t)(millis() / 60000UL)};
+                       (uint16_t)(millis() / 60000UL),
+                       (uint16_t)(hasBattery() ? lroundf(batMv) : 0)};
   PktHdr h{PKT_MAGIC, PKT_SENSOR, txSeq};
   outLen = Secure::seal(&h, sizeof h, &outData, sizeof outData, outFrame, sizeof outFrame,
                         outNonce);
@@ -125,6 +152,7 @@ static void onSensorAck(const uint8_t* buf, const RxInfo& rx) {
   lastSentOk = millis();
   ackedMotion = outData.flags & SF_MOTION;
   ackedDoor = outData.flags & SF_DOOR_OPEN;
+  ackedExt = outData.flags & SF_EXT_POWER;
   ackedTemp = (outData.flags & SF_HAS_ENV) ? outData.temp100 / 100.0f : NAN;
   // El pulso de movimiento ya está contado; si el PIR sigue activo, motionNow
   // lo mantiene, y cuando baje se enviará "sin movimiento".
@@ -138,6 +166,8 @@ static void draw() {
   const RadioParams& p = Radio::current();
   if (Secure::usingExampleKey()) snprintf(l0, sizeof l0, "GARAJE CLAVE EJEMPLO!");
   else if (badAcks) snprintf(l0, sizeof l0, "GARAJE  ACK malos %u", badAcks);
+  else if (hasBattery())
+    snprintf(l0, sizeof l0, "GARAJE %s %.2fV", extPower ? "USB" : "BAT", batMv / 1000);
   else snprintf(l0, sizeof l0, "GARAJE  cifrado");
   snprintf(l1, sizeof l1, "SF%u BW%.0f CR4/%u %ddBm", p.sf, p.bw, p.cr, p.power);
   snprintf(l2, sizeof l2, "Mov %s  Puerta %s",
@@ -157,6 +187,8 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   if (PIR_PIN >= 0) pinMode(PIR_PIN, INPUT);
   if (DOOR_PIN >= 0) pinMode(DOOR_PIN, INPUT_PULLUP);
+  if (POWER_SENSE_PIN >= 0) pinMode(POWER_SENSE_PIN, INPUT);
+  if (BAT_PIN >= 0) analogSetPinAttenuation(BAT_PIN, ADC_11db);   // hasta ~3.1 V en el pin
   Display::begin();  // también inicializa el bus I2C
   Display::show("GARAJE", "iniciando radio...");
 #if BME280_ADDR
@@ -176,6 +208,8 @@ void setup() {
   randomSeed(esp_random());
   if (DOOR_PIN >= 0) doorOpen = digitalRead(DOOR_PIN) == DOOR_OPEN_LEVEL;
   readEnv();
+  readBattery();
+  if (hasBattery()) Serial.printf("[garage] batería %.2f V, %s\n", batMv / 1000, extPower ? "con USB" : "sin USB");
   Serial.println("[garage] listo");
   draw();
 }
@@ -194,7 +228,7 @@ void loop() {
   }
 
   readInputs();
-  if (millis() - lastEnv > 10000) { lastEnv = millis(); readEnv(); }
+  if (millis() - lastEnv > 10000) { lastEnv = millis(); readEnv(); readBattery(); }
   checkChanges();
   serviceSensorTx();
 

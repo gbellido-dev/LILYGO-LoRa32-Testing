@@ -44,11 +44,22 @@ struct Garage {
   uint8_t  flags = 0;
   uint8_t  announced = 0;   // capacidades ya anunciadas a HA (SF_HAS_*)
   float    temp = NAN, hum = NAN, press = NAN;
-  uint16_t events = 0, uptime = 0;
+  uint16_t events = 0, uptime = 0, batMv = 0;
   float    rssi = 0, snr = 0, rssiUp = 0;
   uint32_t lastRx = 0;
 };
 static Garage g;
+#define CAPS (SF_HAS_PIR | SF_HAS_DOOR | SF_HAS_ENV | SF_HAS_BAT | SF_HAS_PWR)
+
+// % aproximado de una LiPo según su tensión (curva típica en reposo)
+static int batteryPct(uint16_t mv) {
+  static const uint16_t v[] = {3300, 3500, 3600, 3700, 3750, 3800, 3870, 3950, 4050, 4200};
+  static const uint8_t  p[] = {   0,    5,   10,   25,   35,   50,   60,   75,   90,  100};
+  if (mv <= v[0]) return 0;
+  for (int i = 1; i < 10; i++)
+    if (mv <= v[i]) return p[i - 1] + (p[i] - p[i - 1]) * (mv - v[i - 1]) / (v[i] - v[i - 1]);
+  return 100;
+}
 
 static void pubRaw(const String& topic, const char* payload, bool retain) {
   if (mqtt.connected()) mqtt.publish(topic.c_str(), payload, retain);
@@ -188,7 +199,15 @@ static void haAnnounce() {
            "{{ value_json.rssi_up }}", true);
   haEntity("sensor", "uptime", "Tiempo encendido", "duration", "min",
            "{{ value_json.uptime_min }}", true, "total_increasing");
-  g.announced = g.flags & (SF_HAS_PIR | SF_HAS_DOOR | SF_HAS_ENV);
+  if (g.flags & SF_HAS_BAT) {
+    haEntity("sensor", "battery", "Batería", "battery", "%", "{{ value_json.battery }}");
+    haEntity("sensor", "battery_voltage", "Tensión batería", "voltage", "V",
+             "{{ value_json.battery_v }}", true);
+  }
+  if (g.flags & SF_HAS_PWR)
+    haEntity("binary_sensor", "power", "Alimentación externa", "power", nullptr,
+             "{{ 'ON' if value_json.external_power else 'OFF' }}");
+  g.announced = g.flags & CAPS;
 }
 
 static void setGarageOnline(bool on) {
@@ -210,6 +229,11 @@ static void publishGarage() {
   d["snr"] = roundf(g.snr * 10) / 10;
   if (g.rssiUp) d["rssi_up"] = roundf(g.rssiUp);
   d["uptime_min"] = g.uptime;
+  if (g.flags & SF_HAS_BAT) {
+    d["battery"] = batteryPct(g.batMv);
+    d["battery_v"] = roundf(g.batMv / 10.0f) / 100;
+  }
+  if (g.flags & SF_HAS_PWR) d["external_power"] = (bool)(g.flags & SF_EXT_POWER);
   publish("garage/state", d, true);
 }
 
@@ -233,7 +257,7 @@ static void handleSensor(const uint8_t* buf, const RxInfo& rx, bool ack) {
     delay(30);
     if (n) Radio::send(a, n);
   }
-  bool capsChanged = (p.flags & (SF_HAS_PIR | SF_HAS_DOOR | SF_HAS_ENV)) != g.announced;
+  bool capsChanged = (p.flags & CAPS) != g.announced;
   g.valid = true;
   g.flags = p.flags;
   g.temp = p.temp100 / 100.0f;
@@ -241,6 +265,7 @@ static void handleSensor(const uint8_t* buf, const RxInfo& rx, bool ack) {
   g.press = p.press10 / 10.0f;
   g.events = p.motionEvents;
   g.uptime = p.uptimeMin;
+  g.batMv = p.batMv;
   g.rssiUp = p.ackRssi10 / 10.0f;
   g.rssi = rx.rssi;
   g.snr = rx.snr;
@@ -291,8 +316,13 @@ static void drawStatus() {
   if (g.flags & SF_HAS_ENV) snprintf(l3, sizeof l3, "%.1fC %.0f%% %.0fhPa", g.temp, g.hum, g.press);
   else snprintf(l3, sizeof l3, " ");
   snprintf(l4, sizeof l4, "%.0fdBm %.1fdB N%.0f", g.rssi, g.snr, noiseFloor);
-  snprintf(l5, sizeof l5, "%s hace %lus", g.online ? "garaje" : "PERDIDO",
-           (unsigned long)((millis() - g.lastRx) / 1000));
+  if (g.flags & SF_HAS_BAT)
+    snprintf(l5, sizeof l5, "%s %lus %s%d%%", g.online ? "ok" : "PERDIDO",
+             (unsigned long)((millis() - g.lastRx) / 1000),
+             (g.flags & SF_EXT_POWER) ? "USB " : "BAT ", batteryPct(g.batMv));
+  else
+    snprintf(l5, sizeof l5, "%s hace %lus", g.online ? "garaje" : "PERDIDO",
+             (unsigned long)((millis() - g.lastRx) / 1000));
   Display::show(l0, l1, l2, l3, l4, l5);
 }
 

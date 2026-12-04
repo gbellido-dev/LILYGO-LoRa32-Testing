@@ -1,7 +1,7 @@
 # Bridge: sensores del garaje → LoRa → Home Assistant
 
 ```
-[PIR · puerta · BME280] ── LoRa32 garaje ~~~ LoRa ~~~ LoRa32 casa ── WiFi/MQTT ── Home Assistant
+[PIR · puerta · BME280 · batería] ── LoRa32 garaje ~~~ LoRa ~~~ LoRa32 casa ── WiFi/MQTT ── Home Assistant
 ```
 
 | Nodo | Dónde | Qué hace |
@@ -44,6 +44,29 @@ Casa solo anuncia en HA los sensores que el garaje tiene.
 En la V2.1, el GPIO13 también es el CS de la ranura microSD: no pongas tarjeta, o cambia `DOOR_PIN`
 (por ejemplo, a 4, 12 o 15).
 
+## Batería y alimentación externa
+
+Si conectas una **LiPo de 3.7 V** al conector JST de la placa, la LoRa32 hace de pequeño SAI: la carga
+mientras hay USB o 5 V y pasa a funcionar con ella si se corta la luz. El garaje sigue avisando durante
+horas (unos 80-100 mA de consumo: una de 2000 mAh da para alrededor de un día).
+
+| Qué | Cómo |
+|-----|------|
+| **Tensión de la batería** | En la V2.1 viene de serie: GPIO35 con un divisor 100k/100k (`BAT_PIN`). Media de 16 lecturas cada 10 s, suavizada |
+| **% de carga** | Lo calcula casa con la curva típica de una LiPo (4.20 V = 100 %, 3.80 V ≈ 50 %, 3.30 V = 0 %) |
+| **Alimentación externa** | Por defecto se deduce de la tensión: ≥ 4.15 V significa que está cargando o conectada. Para un aviso **inmediato y fiable**, pon un divisor 100k/100k entre el pin **5V** y **GPIO36**, con el punto medio a GPIO36 y el otro extremo a GND, y define `POWER_SENSE_PIN 36` |
+
+- El cambio de alimentación (corte o vuelta de la luz) se envía en el momento, como el movimiento o la puerta.
+  La tensión va en cada latido (60 s).
+- **Sin batería, pon `BAT_PIN -1`** en `include/config.h`: si el conector está vacío, la lectura no tiene sentido.
+  La placa V1.0 no trae el divisor, así que ahí está desactivado.
+- Mientras carga, la tensión (y el %) refleja la carga, no el nivel real. El % es fiable con la placa
+  funcionando solo con batería.
+- El ADC del ESP32 tiene un error de unos ±50 mV. Si al medir con un polímetro ves una diferencia constante,
+  ajusta `BAT_DIVIDER`.
+- **Con el método por tensión**, si se corta la luz con la batería recién cargada, puede tardar unos minutos
+  en bajar de 4.10 V y avisar. Con el divisor en GPIO36, el aviso es inmediato.
+
 ## Cómo se envían los sensores
 
 - El garaje envía su estado completo cuando cambia el movimiento o la puerta, cuando la temperatura varía ≥ 0.5 °C,
@@ -68,7 +91,7 @@ entrega y margen de SNR, y graba de nuevo las **dos** placas.
 El mismo esquema que usa LoRaWAN. Lo implementa la mbedtls que ya trae el ESP32: no hace falta ninguna librería extra.
 
 ```
-Datos:  [cabecera 3 B] [nonce aleatorio 8 B] [datos cifrados 13 B] [MIC 8 B]   = 32 B
+Datos:  [cabecera 3 B] [nonce aleatorio 8 B] [datos cifrados 15 B] [MIC 8 B]   = 34 B
 ACK:    [cabecera 3 B] [MIC 8 B, calculado sobre el nonce del mensaje]          = 11 B
 ```
 
@@ -85,7 +108,7 @@ Coste en tiempo de transmisión, por mensaje:
 
 | SF | Sin cifrar | Cifrado | ACK |
 |----|-----------|---------|-----|
-| 7  | 51 ms   | 72 ms   | 41 ms |
+| 7  | 51 ms   | 77 ms   | 41 ms |
 | 9  | 165 ms  | 247 ms  | 144 ms |
 | 12 | 1.3 s   | 1.8 s   | 1.2 s |
 
@@ -149,11 +172,46 @@ actions:
         {% endif %}
 ```
 
+Aviso de corte de luz y de batería baja en el garaje:
+
+```yaml
+alias: "Garaje: alimentación"
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.garaje_power
+    from: "on"
+    to: "off"
+    id: corte
+  - trigger: state
+    entity_id: binary_sensor.garaje_power
+    from: "off"
+    to: "on"
+    id: vuelve
+  - trigger: numeric_state
+    entity_id: sensor.garaje_battery
+    below: 20
+    id: baja
+actions:
+  - action: notify.mobile_app_mi_movil
+    data:
+      title: "🔌 Garaje"
+      message: >
+        {% if trigger.id == 'corte' %}
+          Sin alimentación externa: funcionando con batería ({{ states('sensor.garaje_battery') }} %).
+        {% elif trigger.id == 'vuelve' %}
+          Ha vuelto la alimentación.
+        {% else %}
+          Batería baja: {{ states('sensor.garaje_battery') }} %.
+        {% endif %}
+```
+
 ## Home Assistant
 
 1. Integración **MQTT** de HA apuntando al mismo broker que usa el nodo de casa.
 2. Graba las dos placas. Con el primer mensaje del garaje aparecen dos dispositivos:
-   - **Garaje (LoRa)**: Movimiento, Puerta, Temperatura, Humedad, Presión y, como diagnóstico,
+   - **Garaje (LoRa)**: Movimiento, Puerta, Temperatura, Humedad, Presión, Batería (%), Alimentación externa y, como diagnóstico,
+     Tensión de la batería,
      Activaciones PIR, RSSI y SNR de los dos sentidos y Tiempo encendido.
    - **Puente LoRa (casa)**: conectividad del nodo de casa, **Ruido del canal** y **Mensajes rechazados**.
 3. Las entidades se llaman `binary_sensor.garaje_motion`, `binary_sensor.garaje_door`,
@@ -166,7 +224,7 @@ El prefijo de descubrimiento es `homeassistant`; si usas otro, cambia `HA_PREFIX
 | Topic | Contenido |
 |-------|-----------|
 | `lora32/status` | `online` / `offline` del nodo de casa (retenido, LWT) |
-| `lora32/garage/state` | `{"motion":false,"door_open":false,"temperature":14.2,"humidity":61,"pressure":1013.4,"motion_events":12,"rssi":-112,"snr":-3.5,"rssi_up":-110,"uptime_min":340}` (retenido) |
+| `lora32/garage/state` | `{"motion":false,"door_open":false,"temperature":14.2,"humidity":61,"pressure":1013.4,"motion_events":12,"rssi":-112,"snr":-3.5,"rssi_up":-110,"uptime_min":340,"battery":87,"battery_v":4.08,"external_power":true}` (retenido) |
 | `lora32/garage/availability` | `online` / `offline` (retenido) |
 | `lora32/home/state` | `{"noise_dbm":-123,"rejected":0}` (cada minuto, y al instante si se rechaza una trama) |
 | `homeassistant/.../config` | MQTT Discovery (retenido) |

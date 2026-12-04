@@ -9,7 +9,7 @@ o usa `pio` dentro de ella.
 | [`Testing/`](Testing) | Medir el enlace: barridos de SF7…SF12 con ping/pong, resultados en Node-RED (dashboard + CSV) | `home`, `garage` (+ `_v1`) |
 | [`Alfabeto/`](Alfabeto) | Prueba sencilla del OLED: una letra mayúscula cada 3 s, a 58 px de alto | `alfabeto` (+ `_v1`) |
 | [`Acuario/`](Acuario) | Animación en el OLED: un pez que avanza por el fondo del mar y se cruza con otros animales | `acuario` (+ `_v1`) |
-| [`Bridge/`](Bridge) | Uso definitivo: PIR, puerta y BME280 del garaje → LoRa **cifrado (AES-128)** → MQTT → **Home Assistant** (autodescubrimiento y detección de inhibidores) | `home`, `garage` (+ `_v1`) |
+| [`Bridge/`](Bridge) | Uso definitivo: PIR, puerta, BME280 y batería del garaje → LoRa **cifrado (AES-128)** → MQTT → **Home Assistant** (autodescubrimiento y detección de inhibidores) | `home`, `garage` (+ `_v1`) |
 
 ## Orden recomendado
 

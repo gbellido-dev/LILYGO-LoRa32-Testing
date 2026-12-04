@@ -17,6 +17,7 @@
   #define OLED_SCL  15
   #define OLED_RST  16
   #define LED_PIN    2
+  #define BAT_PIN   -1   // la V1.0 no trae divisor de batería
 #else  // LoRa32 V2.1 / T3 V1.6.x (por defecto)
   #define LORA_SCK   5
   #define LORA_MISO 19
@@ -29,6 +30,7 @@
   #define OLED_SCL  22
   #define OLED_RST  -1
   #define LED_PIN   25
+  #define BAT_PIN   35   // batería a través de un divisor 100k/100k (V = lectura x 2)
 #endif
 
 // ---------------- Radio ----------------
@@ -69,6 +71,18 @@
 // BME280 (temperatura/humedad/presión) en el mismo I2C que el OLED.
 // 0 = desactivado. Dirección 0x76 (o 0x77 según el módulo).
 #define BME280_ADDR     0x76
+
+// Batería LiPo (conector JST de la placa). Pon BAT_PIN a -1 (arriba) si no
+// conectas batería: sin ella la lectura no tiene sentido.
+// Alimentación externa (USB/5 V):
+//  - POWER_SENSE_PIN = -1: se deduce de la tensión de la batería (>= EXT_POWER_MV
+//    mientras carga o está a plena carga). Aproximado: tras un corte con la
+//    batería llena puede tardar unos minutos en notarse.
+//  - Fiable: divisor 100k/100k desde el pin 5V a un GPIO libre (p. ej. 36 en la
+//    V2.1) y pon aquí ese GPIO. HIGH = hay alimentación externa.
+#define POWER_SENSE_PIN -1
+#define EXT_POWER_MV    4150
+#define BAT_DIVIDER     2.0f
 
 // Envío periódico del estado completo (s). Casa marca el garaje como
 // "no disponible" en Home Assistant si no oye nada en 3 periodos.
