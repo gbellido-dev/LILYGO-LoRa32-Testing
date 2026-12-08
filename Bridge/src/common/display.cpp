@@ -22,4 +22,14 @@ void show(const char* l0, const char* l1, const char* l2, const char* l3,
   oled.sendBuffer();
 }
 
+void showLink(const char* node, bool linked, const char* signal) {
+  oled.clearBuffer();
+  oled.setFont(u8g2_font_6x10_tf);
+  oled.drawStr(0, 10, node);
+  oled.setFont(u8g2_font_helvB12_tf);
+  oled.drawStr(0, 34, linked ? "ENLAZADO" : "SIN ENLACE");
+  oled.drawStr(0, 59, signal);
+  oled.sendBuffer();
+}
+
 }  // namespace Display

@@ -7,4 +7,5 @@ namespace Display {
   void show(const char* l0, const char* l1 = nullptr, const char* l2 = nullptr,
             const char* l3 = nullptr, const char* l4 = nullptr,
             const char* l5 = nullptr);
+  void showLink(const char* node, bool linked, const char* signal);
 }
