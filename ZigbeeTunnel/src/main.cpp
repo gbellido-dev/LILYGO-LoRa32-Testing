@@ -4,6 +4,7 @@
 #include "display.h"
 #include "radio.h"
 #include "secure.h"
+#include "battery.h"
 #include <esp_system.h>
 
 #if TUNNEL_HOME
@@ -23,7 +24,7 @@
 
 namespace {
 constexpr uint8_t MAGIC = 0xD7;
-constexpr uint8_t VERSION = 1;
+constexpr uint8_t VERSION = 2;  // v2: RESPONSE lleva la batería del garaje
 constexpr size_t CHUNK = 32;
 constexpr size_t FRAME_MAX = 128;
 constexpr uint32_t RETRY_MS = 2500;
@@ -33,6 +34,8 @@ constexpr uint32_t POLL_IDLE_MS = 1000;
 constexpr uint32_t TURNAROUND_MS = 50;
 constexpr uint32_t LINK_FRESH_MS = 30000;
 constexpr uint32_t DISPLAY_REFRESH_MS = 2000;
+constexpr uint32_t BATTERY_READ_MS = 10000;
+constexpr uint8_t PWR_KNOWN = 0x01, PWR_EXTERNAL = 0x02;
 
 enum Type : uint8_t { HELLO = 1, WELCOME = 2, REQUEST = 3, RESPONSE = 4 };
 
@@ -57,6 +60,8 @@ struct __attribute__((packed)) Response {
   uint8_t requestNonce[SEC_NONCE_LEN];
   uint32_t id;
   uint8_t status;
+  uint16_t batMv;  // batería del garaje en mV (0 = sin batería)
+  uint8_t power;   // PWR_KNOWN | PWR_EXTERNAL
   uint8_t size;
   uint8_t data[CHUNK];
 };
@@ -70,6 +75,11 @@ uint8_t txNonce[SEC_NONCE_LEN], rxNonce[SEC_NONCE_LEN];
 bool linkHeard = false;
 uint32_t lastLinkRx = 0, lastDisplay = 0;
 float linkRssi = 0;
+// Batería del garaje tal como se ve en este nodo (en casa, la recibida)
+uint16_t garBatMv = 0;
+uint8_t garPower = 0;
+bool garBatKnown = false;
+uint32_t garBatAt = 0, lastBatRead = 0;
 
 void recordLink(const RxInfo& rx) {
   linkHeard = true;
@@ -82,10 +92,36 @@ void showLink(bool sessionActive) {
   char signal[24];
   if (linked) snprintf(signal, sizeof signal, "RSSI %.0f dBm", linkRssi);
   else snprintf(signal, sizeof signal, "RSSI -- dBm");
+  char power[24];
+  const char* line = power;
 #if TUNNEL_HOME
-  Display::showLink("CASA", linked, signal);
+  // Dato del garaje; caduca como el enlace
+  bool fresh = garBatKnown && millis() - garBatAt < LINK_FRESH_MS;
+  const char* who = "GAR ";
 #else
-  Display::showLink("GARAJE", linked, signal);
+  garBatMv = Battery::mv();
+  garPower = Battery::powerKnown() ? PWR_KNOWN | (Battery::external() ? PWR_EXTERNAL : 0) : 0;
+  bool fresh = true;
+  const char* who = "";
+#endif
+  const char* pw = !(garPower & PWR_KNOWN) ? "" : (garPower & PWR_EXTERNAL) ? " USB" : " BAT";
+  if (!(garBatMv || (garPower & PWR_KNOWN))) {
+#if TUNNEL_HOME
+    line = garBatKnown ? "GAR sin bat." : nullptr;
+#else
+    line = nullptr;  // placa sin lectura de batería: diseño de siempre
+#endif
+  } else if (!fresh) {
+    snprintf(power, sizeof power, "%s--%%", who);
+  } else if (garBatMv) {
+    snprintf(power, sizeof power, "%s%d%%%s", who, Battery::pct(garBatMv), pw);
+  } else {
+    snprintf(power, sizeof power, "%s%s", who, pw + 1);
+  }
+#if TUNNEL_HOME
+  Display::showLink("CASA", linked, signal, line);
+#else
+  Display::showLink("GARAJE", linked, signal, line);
 #endif
 }
 
@@ -214,6 +250,10 @@ void handleResponse(uint8_t type, size_t len, const RxInfo& rx) {
       return;
     }
     recordLink(rx);
+    garBatMv = msg.batMv;
+    garPower = msg.power;
+    garBatKnown = true;
+    garBatAt = millis();
     if (msg.size && clientActive) {
       if (client.write(msg.data, msg.size) != msg.size) {
         failConnection("escritura TCP incompleta");
@@ -407,6 +447,8 @@ void receiveRequest(size_t len, const RxInfo& rx) {
   memcpy(reply.requestNonce, rxNonce, SEC_NONCE_LEN);
   reply.id = req.id;
   reply.status = uartError ? 1 : 0;
+  reply.batMv = Battery::mv();
+  reply.power = Battery::powerKnown() ? PWR_KNOWN | (Battery::external() ? PWR_EXTERNAL : 0) : 0;
   reply.size = queueLen < CHUNK ? (uint8_t)queueLen : CHUNK;
   for (size_t i = 0; i < reply.size; i++) reply.data[i] = queue[(queueHead + i) % QUEUE_SIZE];
   if (!seal(RESPONSE, &reply, RESP_PREFIX + reply.size, cachedFrame, cachedLen, txNonce)) {
@@ -421,6 +463,10 @@ void receiveRequest(size_t len, const RxInfo& rx) {
 
 void serviceGarage() {
   drainUart();
+  if (millis() - lastBatRead >= BATTERY_READ_MS) {
+    lastBatRead = millis();
+    Battery::read();
+  }
   if (responsePending && millis() - responseAt >= TURNAROUND_MS && !Radio::dutyWaitMs()) {
     if (!Radio::send(txFrame, pendingLen)) {
       Serial.println("[tunnel] ERROR enviando respuesta");
@@ -455,6 +501,9 @@ void setup() {
   newSession();
   Serial.println("[tunnel] casa iniciada");
 #else
+  Battery::begin();
+  if (Battery::present())
+    Serial.printf("[tunnel] bateria %u mV, %s\n", Battery::mv(), Battery::external() ? "con USB" : "sin USB");
 #if !TUNNEL_LOOPBACK
   uart_config_t cfg{};
   cfg.baud_rate = 115200;

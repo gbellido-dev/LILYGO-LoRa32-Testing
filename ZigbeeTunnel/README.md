@@ -124,6 +124,23 @@ tras 30 segundos sin recepción válida o antes si termina la sesión. No prueba
 que UART, Zigbee2MQTT o los sensores estén funcionando. La pantalla se
 actualiza cada dos segundos y no genera tráfico LoRa adicional.
 
+![Pantallas con batería](pantallas.png)
+
+La línea grande central muestra la batería del **garaje**, leída en GPIO35
+(divisor ×2 de la V2.1) cada 10 segundos:
+
+- En el garaje: su propia batería, p. ej. `87% BAT` o `100% USB`.
+- En casa: `GAR 87% BAT`. El dato viaja dentro de cada respuesta LoRa
+  (2 bytes de tensión y 1 de alimentación, sin tramas extra), así que solo
+  se actualiza mientras hay sesión. Si no llega nada en 30 segundos, pasa a
+  `GAR --%`. Si el garaje no tiene batería, muestra `GAR sin bat.`.
+
+`USB`/`BAT` indica si hay alimentación externa. Se deduce de la tensión: con
+USB, el cargador mantiene la celda por encima de 4,15 V. El porcentaje sigue
+la curva aproximada de una LiPo y oscila con la carga. Este cambio sube la
+versión del protocolo del túnel a 2, así que hay que grabar **las dos**
+placas: con versiones distintas, cada una descarta las tramas de la otra.
+
 En una instancia Zigbee2MQTT **independiente**, sin modificar la ya existente,
 la configuración experimental del coordinador es:
 
