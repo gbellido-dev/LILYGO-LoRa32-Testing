@@ -138,8 +138,56 @@ La línea grande central muestra la batería del **garaje**, leída en GPIO35
 `USB`/`BAT` indica si hay alimentación externa. Se deduce de la tensión: con
 USB, el cargador mantiene la celda por encima de 4,15 V. El porcentaje sigue
 la curva aproximada de una LiPo y oscila con la carga. Este cambio sube la
-versión del protocolo del túnel a 2, así que hay que grabar **las dos**
+versión del protocolo del túnel, así que hay que grabar **las dos**
 placas: con versiones distintas, cada una descarta las tramas de la otra.
+
+### SF automático
+
+Las placas ajustan solas el SF dentro de SF7–SF10 (por defecto). Arrancan en
+`LINK_SF` y la pantalla muestra el SF actual junto al RSSI.
+
+Casa decide y el garaje obedece:
+
+1. En cada intercambio, casa calcula el **margen**: el peor SNR de los dos
+   sentidos menos el mínimo que necesita ese SF (SF7 −7,5 dB, SF8 −10,
+   SF9 −12,5, SF10 −15). El garaje devuelve en cada respuesta el SNR con que
+   oyó a casa.
+2. **Bajar** (más lento, más alcance): si el margen medio baja de 3 dB, o si
+   hay reintentos frecuentes y el margen no es holgado. Con margen sobrado,
+   las pérdidas son interferencias y un SF más lento no las arregla.
+3. **Subir** (más rápido): tras 10 intercambios seguidos sin reintentos y
+   con un margen previsto de al menos 8 dB en el SF siguiente. Después de
+   bajar, subir queda bloqueado 1 min, y el bloqueo se duplica (hasta 16 min)
+   si oscila.
+4. El cambio viaja dentro de una solicitud cifrada. El garaje responde en el
+   SF actual y cambia; casa cambia al recibir la respuesta. Si casa no habla
+   en el SF nuevo, el garaje vuelve al anterior. Si el SF nuevo no funciona,
+   casa también vuelve.
+5. Si el enlace se pierde, los dos pasan a SF10 y vuelven a subir solos.
+
+Velocidad aproximada con tramas llenas (32 bytes por sentido) y el 10 % de
+ciclo de trabajo:
+
+| SF | Ciclo | Por sentido |
+|----|-------|-------------|
+| 7 | 1,9 s | 17 B/s |
+| 8 | 3,3 s | 9,6 B/s |
+| 9 | 5,9 s | 5,4 B/s |
+| 10 | 10,8 s | 3,0 B/s |
+
+Por encima de SF9 es probable que Zigbee2MQTT agote sus tiempos de espera;
+SF10 sirve sobre todo para no perder el enlace. Se configura en
+`platformio.ini` con `build_flags`:
+
+- `-DTUNNEL_SF_MAX=9` limita el SF más lento.
+- `-DTUNNEL_SF_MIN=8` limita el más rápido.
+- `-DTUNNEL_ADAPTIVE_SF=0` fija el SF en `LINK_SF`.
+
+El monitor serie muestra cada decisión con líneas `[sf]`.
+
+La lógica se ha probado en un simulador en PC, con las dos placas, señal
+variable y pérdidas aleatorias. No se ha probado en radio real. Esta versión
+cambia el protocolo a la versión 3: graba **las dos** placas.
 
 En una instancia Zigbee2MQTT **independiente**, sin modificar la ya existente,
 la configuración experimental del coordinador es:
