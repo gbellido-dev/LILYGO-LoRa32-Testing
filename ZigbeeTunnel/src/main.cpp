@@ -687,8 +687,6 @@ void receiveRequest(size_t len, const RxInfo& rx) {
     pendingSf = req.nextSf;
     gSwitchId = req.id;
   }
-  cachedReply = reply;
-  cachedPlainLen = RESP_PREFIX + reply.size;
   reply.size = queueLen < CHUNK ? (uint8_t)queueLen : CHUNK;
   for (size_t i = 0; i < reply.size; i++) reply.data[i] = queue[(queueHead + i) % QUEUE_SIZE];
   if (!seal(RESPONSE, &reply, RESP_PREFIX + reply.size, cachedFrame, cachedLen, txNonce)) {
@@ -696,6 +694,8 @@ void receiveRequest(size_t len, const RxInfo& rx) {
     Serial.println("[tunnel] ERROR creando respuesta");
     return;
   }
+  cachedReply = reply;
+  cachedPlainLen = RESP_PREFIX + reply.size;
   queueHead = (queueHead + reply.size) % QUEUE_SIZE;
   queueLen -= reply.size;
   scheduleFrame(cachedFrame, cachedLen);
