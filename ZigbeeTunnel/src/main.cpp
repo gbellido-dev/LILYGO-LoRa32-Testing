@@ -10,9 +10,20 @@
 #if TUNNEL_HOME
 #include <WiFi.h>
 #include "secrets.h"
+#ifndef TUNNEL_RESTRICT_IP
+#define TUNNEL_RESTRICT_IP 0
+#endif
+#if TUNNEL_RESTRICT_IP != 0 && TUNNEL_RESTRICT_IP != 1
+#error "TUNNEL_RESTRICT_IP debe ser 0 o 1"
+#endif
+#if TUNNEL_RESTRICT_IP
+#if !__has_include("../include/secrets.h")
+#error "Copia ZigbeeTunnel/include/secrets.h.example como secrets.h"
+#endif
 #include "../include/secrets.h"
 #ifndef TUNNEL_ALLOWED_IP
 #error "Define TUNNEL_ALLOWED_IP en ZigbeeTunnel/include/secrets.h"
+#endif
 #endif
 #else
 #include <driver/uart.h>
@@ -232,7 +243,9 @@ constexpr uint16_t TCP_PORT = 6638;
 WiFiServer server(TCP_PORT);
 WiFiClient client;
 bool clientActive = false;
+#if TUNNEL_RESTRICT_IP
 IPAddress allowedIp;
+#endif
 enum class State { HelloQueued, HelloWait, Ready, RequestWait };
 State state = State::HelloQueued;
 uint8_t session[8], challenge[8], requestNonce[SEC_NONCE_LEN];
@@ -473,10 +486,13 @@ void serviceNetwork() {
   }
   if (server.hasClient()) {
     WiFiClient incoming = server.available();
+#if TUNNEL_RESTRICT_IP
     if (incoming.remoteIP() != allowedIp) {
       Serial.printf("[tunnel] cliente TCP rechazado: %s\n", incoming.remoteIP().toString().c_str());
       incoming.stop();
-    } else if (clientActive) {
+    } else
+#endif
+    if (clientActive) {
       incoming.stop();
       Serial.println("[tunnel] segundo cliente TCP rechazado");
     } else {
@@ -752,10 +768,14 @@ void setup() {
   }
   setSf(SF_START, "arranque");
 #if TUNNEL_HOME
+#if TUNNEL_RESTRICT_IP
   if (!allowedIp.fromString(TUNNEL_ALLOWED_IP) || allowedIp == IPAddress(0, 0, 0, 0)) {
     Serial.println("[tunnel] ERROR IP de cliente permitida no valida");
     while (true) delay(1000);
   }
+#else
+  Serial.println("[tunnel] AVISO: TCP sin filtro IP, autenticacion ni cifrado");
+#endif
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);

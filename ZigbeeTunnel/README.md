@@ -23,14 +23,18 @@ La UART no tiene control de flujo: ráfagas prolongadas pueden saturar sus buffe
 - Configura Wi-Fi y una `LORA_KEY` propia en `Bridge/include/secrets.h`;
   ambos LoRa32 deben usar la misma clave. El firmware no arranca con la clave
   de ejemplo.
-- Copia `ZigbeeTunnel/include/secrets.h.example` como `secrets.h` en esa misma
-  carpeta y configura `TUNNEL_ALLOWED_IP` con la IP del equipo que ejecuta la
-  **segunda** instancia de Zigbee2MQTT. La IP debe ser fija o reservada.
-- El puerto TCP 6638 acepta solo esa IP, pero **TCP no tiene autenticación ni
-  cifrado**. Una IP permitida no impide la suplantación ni las escuchas en la
-  red local. Úsalo solo en una LAN aislada y de confianza; no expongas el
-  puerto a Internet, redes públicas ni VPN no confiables. El flujo puede
-  contener claves Zigbee.
+- **Por defecto no hay filtro de IP:** cualquier equipo con acceso al puerto
+  TCP 6638 puede conectarse al coordinador. TCP no tiene autenticación ni
+  cifrado y el flujo puede contener claves Zigbee. Úsalo solo en una LAN
+  aislada y de confianza; no expongas el puerto a Internet, redes públicas ni
+  VPN no confiables.
+- Para activar opcionalmente el filtro, añade `-DTUNNEL_RESTRICT_IP=1` a los
+  `build_flags` de `zigbee_tunnel_home`, copia
+  `ZigbeeTunnel/include/secrets.h.example` como `secrets.h` en esa carpeta y
+  establece `TUNNEL_ALLOWED_IP` a la IP de origen de Zigbee2MQTT, fija o
+  reservada. Un archivo `secrets.h` existente no activa el filtro por sí solo.
+  La IP permitida no impide suplantación ni escuchas. Recompila y graba casa
+  para aplicar cualquier cambio.
 - El cifrado LoRa usa AES-CCM y la configuración de radio de Bridge. La prueba
   anterior se hizo con SF7; verifica requisitos regulatorios locales y el
   rendimiento en las ubicaciones definitivas.
@@ -200,9 +204,9 @@ serial:
 
 Usa el broker MQTT existente, pero un `base_topic` y un directorio de datos
 distintos para la instancia de pruebas. No emparejes dispositivos de la red
-actual hasta aceptar que tendrán que salir de ella. El acceso TCP puede ser
-rechazado si el complemento sale a la red con una IP distinta de la indicada;
-comprueba el monitor serie y ajusta `TUNNEL_ALLOWED_IP`.
+actual hasta aceptar que tendrán que salir de ella. Si se activa el filtro IP,
+el acceso TCP puede rechazarse si Zigbee2MQTT sale a la red con una IP distinta
+de la indicada; comprueba el monitor serie y ajusta `TUNNEL_ALLOWED_IP`.
 
 ## Coordinador NanoC6
 
