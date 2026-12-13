@@ -22,10 +22,13 @@ void show(const char* l0, const char* l1, const char* l2, const char* l3,
   oled.sendBuffer();
 }
 
-void showLink(const char* node, bool linked, const char* signal, const char* power) {
+void showLink(const char* node, bool linked, const char* signal, const char* power,
+              bool tx, bool rx) {
   oled.clearBuffer();
   oled.setFont(u8g2_font_6x10_tf);
   oled.drawStr(0, 10, node);
+  if (tx) oled.drawStr(98, 10, "TX");
+  if (rx) oled.drawStr(116, 10, "RX");
   oled.setFont(u8g2_font_helvB12_tf);
   if (power) {
     oled.drawStr(0, 29, linked ? "ENLAZADO" : "SIN ENLACE");

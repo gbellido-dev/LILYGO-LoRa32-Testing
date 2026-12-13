@@ -59,6 +59,7 @@ constexpr uint32_t POLL_IDLE_MS = 1000;
 constexpr uint32_t TURNAROUND_MS = 50;
 constexpr uint32_t LINK_FRESH_MS = 30000;
 constexpr uint32_t DISPLAY_REFRESH_MS = 2000;
+constexpr uint32_t ACTIVITY_MS = 1500;
 constexpr uint32_t BATTERY_READ_MS = 10000;
 constexpr uint8_t PWR_KNOWN = 0x01, PWR_EXTERNAL = 0x02;
 
@@ -115,6 +116,8 @@ uint8_t rxFrame[FRAME_MAX], txFrame[FRAME_MAX], rxPlain[sizeof(Response)];
 uint8_t txNonce[SEC_NONCE_LEN], rxNonce[SEC_NONCE_LEN];
 bool linkHeard = false;
 uint32_t lastLinkRx = 0, lastDisplay = 0;
+uint32_t lastTxData = 0, lastRxData = 0;
+bool txSeen = false, rxSeen = false, displayedTx = false, displayedRx = false;
 float linkRssi = 0;
 // Batería del garaje tal como se ve en este nodo (en casa, la recibida)
 uint16_t garBatMv = 0;
@@ -176,6 +179,16 @@ void recordLink(const RxInfo& rx) {
   linkRssi = rx.rssi;
 }
 
+void recordTxData() {
+  txSeen = true;
+  lastTxData = millis();
+}
+
+void recordRxData() {
+  rxSeen = true;
+  lastRxData = millis();
+}
+
 void showLink(bool sessionActive) {
   bool linked = sessionActive && linkHeard && millis() - lastLinkRx < LINK_FRESH_MS;
   char signal[24];
@@ -208,9 +221,9 @@ void showLink(bool sessionActive) {
     snprintf(power, sizeof power, "%s%s", who, pw + 1);
   }
 #if TUNNEL_HOME
-  Display::showLink("CASA", linked, signal, line);
+  Display::showLink("CASA", linked, signal, line, displayedTx, displayedRx);
 #else
-  Display::showLink("GARAJE", linked, signal, line);
+  Display::showLink("GARAJE", linked, signal, line, displayedTx, displayedRx);
 #endif
 }
 
@@ -253,6 +266,7 @@ uint32_t requestId = 0, sentAt = 0, lastPoll = 0, nextReqAt = 0;
 uint8_t attempts = 0;
 size_t txLen = 0;
 bool serverStarted = false;
+bool txHasData = false;
 
 // --- SF automático (casa decide; el garaje obedece) ---
 uint8_t prevSf = 0;            // SF anterior durante el periodo de prueba
@@ -351,6 +365,7 @@ bool transmit() {
     failConnection("error de radio");
     return false;
   }
+  if (txHasData) recordTxData();
   sentAt = millis();
   attempts++;
   // Cada copia de una propuesta puede hacer cambiar al garaje: si se pierde
@@ -369,6 +384,7 @@ void beginHello() {
     return;
   }
   attempts = 0;
+  txHasData = false;
   if (transmit()) state = State::HelloWait;
 }
 
@@ -396,6 +412,7 @@ void beginRequest() {
     return;
   }
   attempts = 0;
+  txHasData = req.size != 0;
   inflightSf = req.nextSf;
   holdUntil = 0;
   if (transmit()) state = State::RequestWait;
@@ -427,6 +444,7 @@ void handleResponse(uint8_t type, size_t len, const RxInfo& rx) {
       failConnection("error remoto UART");
       return;
     }
+    if (msg.size) recordRxData();
     recordLink(rx);
     garBatMv = msg.batMv;
     garPower = msg.power;
@@ -548,6 +566,7 @@ uint8_t cachedRequestNonce[SEC_NONCE_LEN], cachedFrame[FRAME_MAX];
 size_t cachedLen = 0, pendingLen = 0;
 uint32_t lastId = 0, lastActivity = 0, responseAt = 0;
 bool active = false, responsePending = false, uartError = false;
+bool pendingHasData = false;
 Response cachedReply;  // en claro, para re-cifrarla si llega un duplicado
 size_t cachedPlainLen = 0;
 
@@ -614,9 +633,10 @@ void drainUart() {
 #endif
 }
 
-void scheduleFrame(const uint8_t* bytes, size_t len) {
+void scheduleFrame(const uint8_t* bytes, size_t len, bool hasData) {
   if (txFrame != bytes) memcpy(txFrame, bytes, len);
   pendingLen = len;
+  pendingHasData = hasData;
   responseAt = millis();
   responsePending = true;
 }
@@ -647,7 +667,7 @@ void receiveHello(size_t len, const RxInfo& rx) {
   memcpy(reply.challenge, challenge, sizeof challenge);
   size_t n = 0;
   if (seal(WELCOME, &reply, sizeof reply, txFrame, n, txNonce))
-    scheduleFrame(txFrame, n);
+    scheduleFrame(txFrame, n, false);
 }
 
 void receiveRequest(size_t len, const RxInfo& rx) {
@@ -660,6 +680,7 @@ void receiveRequest(size_t len, const RxInfo& rx) {
   if (gProbation && req.id >= gSwitchId + 2) confirmSf();  // casa oyó el SF nuevo
   if (req.id == lastId && cachedLen) {
     if (memcmp(cachedRequestNonce, rxNonce, SEC_NONCE_LEN)) return;
+    if (req.size) recordRxData();
     recordLink(rx);
     lastActivity = millis();
     // Duplicado: casa no recibió la respuesta. Se repite sin cambiar de SF
@@ -668,10 +689,11 @@ void receiveRequest(size_t len, const RxInfo& rx) {
     cachedReply.sfAfter = curSf;
     if (!seal(RESPONSE, &cachedReply, cachedPlainLen, cachedFrame, cachedLen, txNonce)) return;
     pendingSf = 0;
-    scheduleFrame(cachedFrame, cachedLen);
+    scheduleFrame(cachedFrame, cachedLen, cachedReply.size != 0);
     return;
   }
   if (req.id != lastId + 1 || !req.id) return;
+  if (req.size) recordRxData();
   recordLink(rx);
   lastActivity = millis();
   lastId = req.id;
@@ -714,7 +736,7 @@ void receiveRequest(size_t len, const RxInfo& rx) {
   cachedPlainLen = RESP_PREFIX + reply.size;
   queueHead = (queueHead + reply.size) % QUEUE_SIZE;
   queueLen -= reply.size;
-  scheduleFrame(cachedFrame, cachedLen);
+  scheduleFrame(cachedFrame, cachedLen, reply.size != 0);
 }
 
 void serviceGarage() {
@@ -726,6 +748,8 @@ void serviceGarage() {
   if (responsePending && millis() - responseAt >= TURNAROUND_MS && !Radio::dutyWaitMs()) {
     if (!Radio::send(txFrame, pendingLen)) {
       Serial.println("[tunnel] ERROR enviando respuesta");
+    } else if (pendingHasData) {
+      recordTxData();
     }
     responsePending = false;
     if (pendingSf) {
@@ -827,7 +851,11 @@ void loop() {
 #else
   serviceGarage();
 #endif
-  if (millis() - lastDisplay >= DISPLAY_REFRESH_MS) {
+  if (txSeen && millis() - lastTxData >= ACTIVITY_MS) txSeen = false;
+  if (rxSeen && millis() - lastRxData >= ACTIVITY_MS) rxSeen = false;
+  if (txSeen != displayedTx || rxSeen != displayedRx || millis() - lastDisplay >= DISPLAY_REFRESH_MS) {
+    displayedTx = txSeen;
+    displayedRx = rxSeen;
     lastDisplay = millis();
 #if TUNNEL_HOME
     showLink(state == State::Ready || state == State::RequestWait);

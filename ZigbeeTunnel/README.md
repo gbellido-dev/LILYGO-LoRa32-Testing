@@ -126,7 +126,11 @@ es la potencia de transmisión ni mide la señal Zigbee de los sensores.
 El estado indica recepción autenticada reciente en una sesión activa; caduca
 tras 30 segundos sin recepción válida o antes si termina la sesión. No prueba
 que UART, Zigbee2MQTT o los sensores estén funcionando. La pantalla se
-actualiza cada dos segundos y no genera tráfico LoRa adicional.
+actualiza periódicamente y no genera tráfico LoRa adicional. `TX` y `RX` en
+la esquina superior muestran durante 1,5 segundos el envío y la recepción
+LoRa de tramas con datos ZBOSS, respectivamente. Se muestran desde el punto de
+vista de cada placa e incluyen reintentos; no indican entrega confirmada ni
+funcionamiento de los sensores. Las tramas de control vacías no los activan.
 
 ![Pantallas con batería](pantallas.png)
 

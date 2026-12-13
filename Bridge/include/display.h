@@ -10,5 +10,5 @@ namespace Display {
   // Pantalla grande de enlace. "power" (opcional) es una línea extra en letra
   // grande, p. ej. "BAT 87%"; nula = diseño de 3 líneas de siempre.
   void showLink(const char* node, bool linked, const char* signal,
-                const char* power = nullptr);
+                const char* power = nullptr, bool tx = false, bool rx = false);
 }
